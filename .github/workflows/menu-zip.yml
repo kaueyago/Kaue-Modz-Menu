@@ -1,0 +1,70 @@
+name: Atualizar zip do menu
+
+# Mantem o zip da Release igual aos arquivos deste repo:
+# injeta mods/KaueModz/bodyshape.ini dentro da pasta KaueModz do pacote
+# (ao lado do KaueModz.asi, dentro de mods) e atualiza o SHA256SUMS.txt.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'mods/KaueModz/bodyshape.ini'
+      - '.github/workflows/menu-zip.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  menu-zip:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Injetar bodyshape.ini no zip da Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          gh release download v0.0.1-alpha --repo "$GITHUB_REPOSITORY" \
+            --pattern 'Kaue-Modz-Menu-0.0.1-alpha-larp.zip' --dir dl --clobber
+          python3 - << 'PY'
+          import zipfile, hashlib, os
+          src = 'dl/Kaue-Modz-Menu-0.0.1-alpha-larp.zip'
+          body = open('mods/KaueModz/bodyshape.ini', 'rb').read()
+          bh = hashlib.sha256(body).hexdigest()
+          entry = 'Kauê Modz Menu/mods/KaueModz/bodyshape.ini'
+          zin = zipfile.ZipFile(src)
+          sums = zin.read('Kauê Modz Menu/SHA256SUMS.txt').decode()
+          lines = [l for l in sums.splitlines() if not l.endswith('mods/KaueModz/bodyshape.ini')]
+          idx = [i for i, l in enumerate(lines) if l.endswith('mods/KaueModz/banner.png')][0]
+          lines.insert(idx + 1, f"{bh}  mods/KaueModz/bodyshape.ini")
+          newsums = ("\n".join(lines) + "\n").encode()
+          with zipfile.ZipFile('menu-new.zip', 'w', zipfile.ZIP_DEFLATED) as zout:
+              done = False
+              for item in zin.infolist():
+                  if item.filename == entry:
+                      continue
+                  data = zin.read(item.filename)
+                  if item.filename == 'Kauê Modz Menu/SHA256SUMS.txt':
+                      data = newsums
+                  zi = zipfile.ZipInfo(item.filename, date_time=item.date_time)
+                  zi.compress_type = zipfile.ZIP_DEFLATED
+                  zi.external_attr = item.external_attr
+                  zout.writestr(zi, data)
+                  if item.filename == 'Kauê Modz Menu/mods/KaueModz/banner.png' and not done:
+                      zi2 = zipfile.ZipInfo(entry, date_time=item.date_time)
+                      zi2.compress_type = zipfile.ZIP_DEFLATED
+                      zout.writestr(zi2, body)
+                      done = True
+          zin.close()
+          z = zipfile.ZipFile('menu-new.zip')
+          assert z.testzip() is None
+          assert z.read(entry) == body
+          assert 'Kauê Modz Menu/mods/KaueModz.asi' in z.namelist()
+          print('entries', len(z.namelist()), 'size', os.path.getsize('menu-new.zip'),
+                'sha256', hashlib.sha256(open('menu-new.zip','rb').read()).hexdigest())
+          PY
+          mv menu-new.zip Kaue-Modz-Menu-0.0.1-alpha-larp.zip
+          gh release upload v0.0.1-alpha Kaue-Modz-Menu-0.0.1-alpha-larp.zip \
+            --repo "$GITHUB_REPOSITORY" --clobber
